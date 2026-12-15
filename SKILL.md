@@ -1,158 +1,421 @@
 ---
-name: daily_hot_news
-description: Chinese news and hot-list skill, adapted from ClawHub one-box-u/daily-hot-news and optimized 2026-12-15 by merging audited essence from 21 further news skills. Modes — platform hot lists （微博/知乎/B站/百度/头条等排名）, 要闻简报/新闻日报 (categorized briefs with source-credibility tiers and dual-source checks for numbers), 财经快讯/财经分析/财经早报 （财联社/华尔街见闻/证券时报/36氪， A股五大指数）, 科技/AI简报， 国际新闻， 新闻联播要点 (CCTV official text), 主题聚合 （科技/军事）. All via native search, browser and social tools; no resident services, crawler scripts, plaintext API keys, third-party LLM scoring, external push channels, or auto-archives. Scheduled digests use native crons only when the user asks.
+name: daily-hot-news
+description: 中文新闻与热榜技能。模式：平台热榜（微博/知乎/B站热搜/百度/抖音/小红书/X 排名）、要闻简报/新闻日报（国际/国内/科技/财经）、财经快讯/财经分析/财经早报（含隔夜外盘）、科技/AI简报、新闻联播要点与中央新闻解析、主题聚合、每日新闻汇总。当用户说热搜、热榜、今天有什么新闻、要闻、财经早报、AI日报、新闻联播、某主题最新进展时使用。不适用于单篇文章摘要翻译、个股买卖建议（财经模式只做信息汇总与影响推演）。
 ---
 
-# Daily Hot News / 新闻与热榜 (adapted, optimized 2026-12-15)
+# 新闻与热榜（daily-hot-news）
 
-Base: ClawHub one-box-u/daily-hot-news (v1.0.1). Essence merged after
-read-only audits on 2026-12-15 from: toutiao-news-trends,
-weibo-trending-topics, stock-hot-news, daily-news-cn,
-daily-news-summary, xwlb-daily-intel, cctv-news-tool-free,
-daily-news-brief-tool-free, news-aggregator-free, clawfeed-push,
-wallstreetcn-news, caixin-news, news-cn, news-scout,
-finance-news-analyzer, cn-news-brief, global-market-briefing,
-technews-daily-report (template only), juhe-news-headlines (category
-vocabulary only), youyiai-web-search (citation rules only).
-Rejected outright, nothing merged: jisu-news, tianapi-ai-news
-(third-party account + plaintext API key + paid quota). Also never
-installed from any of them: resident services/PM2, crawler scripts,
-pip/npm installs, plaintext keys, third-party LLM scoring, Feishu/
-WeChat push, callback_url, auto-save archives, hardcoded author
-credentials/IDs found in some packages. Rollback: delete this directory.
+来源：适配自 ClawHub one-box-u/daily-hot-news，融合约 20 个公开新闻
+技能的方法论精华（审计记录见记忆 operations-and-skills）。
+只用原生搜索、浏览器与公开网页取数；不部署常驻服务、不写爬虫脚本、
+不用付费 API/明文密钥/Cookie 登录态、不向外部渠道推送、不自动存档。
 
-## Universal rules
+## 模式判定
 
-- Freshness: state fetch time (Asia/Shanghai). Rankings/briefs must be
-  from today, ideally the last few hours; verify the list's own update
-  time. Search snippets often carry yesterday's list — if only stale
-  lists are found, open the platform's own page in the live browser;
-  still unavailable means note and skip, never pass off old as new.
-- A ranking comes from the platform page or a source quoting it —
-  never reconstruct a "hot list" from general news.
-- Source credibility tiers, labelled when it matters:
-  🔴 official （新华社/央视/人民日报/部委官网/公司官方博客/美联储等） >
-  🟡 professional media （财联社/证券时报/华尔街见闻/36氪/澎湃/BBC/
-  TechCrunch 等） > ⚪ self-media/anonymous (reference only, never the
-  sole basis of a formal brief).
-- Numbers need two sources: items with specific figures （涨幅/GDP/
-  金额/人数） are cross-checked against a second source, or labelled
-  单一来源. Fact/policy answers cite at least two sources where
-  feasible; single-source answers say so.
-- Dedupe by event: same story from several outlets merges into one
-  item keeping the most authoritative source, noting 多家媒体报道；
-  conflicting reports show each side's claim. Old news (previous
-  days/years) is filtered out unless the user asks for history.
-- Every item: title, source name, time, link. Summaries are one
-  sentence, own words; never republish full text. Paywalled content:
-  public title/summary only, no bypass, say so.
-- No archive by default: history is only what was fetched in this
-  conversation or saved at the user's request (workspace, say where).
-- Scheduled pushes only on explicit user request, native cron to this
-  chat (current: daily 09:00 hot-list digest). New cadences/channels
-  need separate confirmation.
+| 用户说法 | 模式 | 默认参数 |
+|---|---|---|
+| 微博热搜/知乎热榜/B站热搜/百度热搜/抖音热榜/小红书热搜/X趋势/头条热榜 | 1 平台热榜 | 单平台 Top 10 |
+| 今天有什么热榜（未指定平台） | 1 平台热榜 | 微博+知乎+B站热搜+百度，各 Top 10 |
+| 今日要闻/今天有什么新闻/新闻日报/国际新闻 | 2 要闻简报 | 国际/国内/科技/财经，每板块至多 5 条 |
+| 财经快讯/股市热点/财经分析/财经早报/盘前 | 3 财经 | 见模式内分工 |
+| AI新闻/科技日报/大模型动态 | 4 科技/AI | 24–48h 窗口 |
+| 昨晚新闻联播/某日联播要点/中央新闻 | 5 新闻联播 | 前一晚一期 |
+| 某主题新闻/科技聚合/军事新闻 | 6 主题聚合 | 近 24h |
+| 每日汇总/早间汇总（或定时触发） | 7 每日汇总 | 七平台+要闻+中央解析+财经，每板块最热三条 |
 
-## Mode 1: 平台热榜 (default)
+路由规则：
+- 多模式可组合（如「财经+AI」）：按模式顺序拼装，共享规则只执行一次。
+- 模糊请求（只说「新闻」）：落模式 2；只说「热榜」：落模式 1 默认四平台。
+- 「B站热搜」给热搜词榜；「B站热门」给热门视频榜；跨平台与每日汇总
+  一律用热搜词口径并标注「B站热搜」。
+- 用户指定条数/日期/平台/板块时覆盖默认值；指定历史日期时时效门
+  改为该日期，并明示是历史榜单。
 
-"微博热搜 / 知乎热榜 / B站热门 / 百度热搜 / 头条热榜 / 今天有什么热榜"
-→ that platform's current ranking, Top 10 default, heat value and link
-per item. Cross-platform digest: user-named platforms or default
-微博+知乎+B站+百度， one section each, overlaps noted.
+## 共享规则
 
-- 微博： try public endpoint `weibo.com/ajax/side/hotSearch` first,
-  fall back to the browser hot-list page; verify on first use. New/
-  dropped vs a kept previous list = simple set difference.
-- 头条： platform hot-board page with heat values/tags; respect rate
-  limits, no random-UA rotation through 风控.
-- Other supported (best-effort, 54 upstream): 抖音、快手、AcFun、酷安、
-  知乎日报、贴吧、豆瓣小组、V2EX、NGA、虎扑、澎湃、腾讯新闻、新浪、
-  网易新闻、虎嗅、爱范儿、IT之家、少数派、CSDN、掘金、51CTO、
-  NodeSeek、HelloGitHub、游戏/ACG、阅读、气象预警、地震台、
-  历史上的今天等. Login-walled or unreachable → report what was got.
+### 时效（各模式窗口不同，不可混用）
+- 热榜：榜单自身更新时间距抓取 ≤3 小时合格；超限换源，全超跳过
+  并注明，绝不拿旧榜充数。搜索片段常带昨日榜单，先核更新时间。
+- 要闻/主题聚合：近 24 小时；科技/AI：24–48 小时（论文/技巧可放宽，
+  标注日期）；新闻联播：指定日期一期；财经早报：上一交易日收盘+
+  隔夜，标注数据时间，休市明示。
+- 例外：历史上的今天、用户指定历史日期，不受旧闻过滤。
+- 文首口径行：抓取时间（Asia/Shanghai）、时间窗口、入选条数与
+  去重合并条数（按事件计，数字必须真实）。
 
-## Mode 2: 要闻简报 / 新闻日报
+### 信源分级（一套三级，全模式通用）
+- 一级：官方/一手文件——新华社、央视、人民日报、部委官网、交易所
+  与公司公告、统计与央行原始数据、公司官方博客。官方通稿对「官方
+  说了什么」是一级，对「事情是否属实」不是独立验证。
+- 二级：专业媒体——财联社、证券时报、华尔街见闻、36氪、澎湃、
+  中新网、BBC、Reuters、TechCrunch 等；垂直媒体在本条线可按二级
+  上限使用。
+- 三级：自媒体/聚合/社交帖——只作线索与热议层，不单独支撑事实；
+  引用须溯源到原始出处，溯不到按传言处理。
+- 平台热榜是排名的如实呈现，不因信源等级剔除或降位；分级只约束
+  要闻/财经/聚合的选稿。
 
-"今日要闻 / 今天有什么新闻 / 新闻日报 / 每日简报" → categorized brief,
-not platform sections. Default four boards 国际 / 国内 / 科技 / 财经，
-~5 items each (scale to the day's news, no padding to a quota), plus a
-今日 Top 5 when a fuller 日报 is asked. One-sentence summary + source
-+ time + link per item; optional sentiment tag （正面/负面/中性）
-labelled as model judgment. Category vocabulary when finer routing is
-wanted: 推荐/国内/国际/娱乐/体育/军事/科技/财经/游戏/汽车/健康.
-Keyword weights （中美关系/GDP/美联储/AI/芯片等） only as ordering hints.
+### 核查
+- 关键事实默认两个相互独立的信源（同一通稿多家转载只算一个）。
+- 含具体数字（涨幅/GDP/金额/人数）：回原始发布核对并双源；派生
+  数字（同比/占比）自己重算；多口径并列呈现不取平均；百分比须
+  带基数；百分点与百分比不混。
+- 单源处置：一级源单源可入选并标注来源；二级源单源标注
+  「（单源，待证实）」且不进板块前三；三级源单源不入选。
+- 冲突报道：并列各方说法并归因，不选边、不取平均；争议性定性词
+  一律归因，不进自己的叙述声音。
+- 传言：默认不报；已实质影响市场/公众行为时才报，标题与首句带
+  「未经证实」，写清求证状态，不复述细节扩散。
+- 未知明说（「伤亡数字尚未公布」），不用推测填空。
 
-Sources, RSS/public pages first, failure of one never blocks the rest:
-新华/央视/人民网/澎湃/中新网 RSS（财经/时政/国际/滚动/要闻）、
-网易/新浪/36氪快讯/IT之家/机器之心/量子位、Solidot RSS、BBC 中文；
-international: BBC World、Al Jazeera、CNBC、Reuters (public RSS/pages,
-Chinese summary Top 10–15, original links). 财新科技： caixin.com/tech/
-public list only, dedupe and strip stock-code noise. Note known-dead
-sources rather than silently dropping coverage.
+### 去重与排序
+- 三层分开：复制去重（同 URL/同通稿只留一份）→ 事件聚类（不同
+  文章同一事件合成一条）→ 进展更新（挂原条目加「进展：」，不占
+  名额；更正必须明说错在哪，禁止静默改数）。
+- 同事件判定锚点：核心主体+核心动作，辅以时空与关键数字；主体
+  别名（简称/英文名）归一后再判；仅同属一个大话题不合并。
+- 保留原则按场景：新闻简报保留最权威源并尾注其他报道源；转载链
+  溯源到首发；跨平台热榜事件放它名次最高的平台行。
+- 排序：独立信源数（转载同稿算 1）＞信源等级＞时效；跨平台只比
+  名次与覆盖广度，不比原始热度值（各平台口径不可比）；热度≠可信度。
+- 条数是上限不是配额：不足不凑；去重后顺延补足只在原榜前十内，
+  超限则少于目标条数并注明。
 
-## Mode 3: 财经快讯 / 财经分析 / 财经早报
+### 呈现
+- 每条：标题、来源、时间、链接；每日汇总的紧凑版式为例外
+  （热榜行只留标题+链接+热度，要闻行留摘要+来源+时间+链接）。
+- 新闻标题自拟 ≤25 字、实体出自原文；热榜话题词与 X 话题原文
+  照录（X 附中文简注），不改写。
+- 摘要答案先行：第一句即新闻本身，1–2 句 ≤80 字；事实/推演/
+  待验证用标签或句式分开，推演须能指出依据的事实。
+- 归因进句子（「据 X 报道」出现在前两句内），不用「据多方消息」
+  掩盖单源；动词用中性的说/表示/宣布。
+- 不转载全文；付费墙只用公开标题/摘要并明示，不绕过。
+- 空板块明写已查来源；源不可达注明，不冒充；全失败只报失败。
 
-"财经快讯 / 股市热点" → public 快讯 grouped by topic/importance from
-财联社、证券时报、36氪、华尔街见闻. 华尔街见闻 public API
-(api-one-wscn.awtmt.com: information-flow 最新 / carousel 头条 /
-articles/hot 热文 / search/article 搜索； fields title/uri/
-content_short/display_time/author, hot pageviews) — verify endpoint
-on first use; summary from content_short only, no full-text reprint.
+### 取数手段边界
+- 允许：原生搜索、实时浏览器打开公开页、对公开端点的单次只读
+  请求。禁止：常驻服务、批量爬取、随机 UA 轮换绕风控、登录态/
+  Cookie、付费 API、逆向签名接口。
+- 单平台单次只请求一次；遇 403/401/验证码/登录墙不重试轰炸，
+  按失败剧本降级。
 
-"财经分析 / 这条新闻影响" → add analysis frame: sentiment five levels
-（强利好→强利空） with confidence, impact layer （大盘/板块/个股） ×
-horizon （短/中/长期）, key figures/companies/codes extracted, 利好/
-利空 signal list, important items cross-checked across 3+ sources,
-disclaimer included. Information and impact reasoning only — never
-buy/sell or position advice, never store the user's holdings.
+### 失败剧本
+| 情形 | 动作 | 对用户说法 |
+|---|---|---|
+| 热榜超 3 小时/非当日 | 换下一降级源；全超跳过该平台 | 注明该平台今日榜单未取到 |
+| 单平台取数失败 | 其余照常出 | 页脚/口径行注明缺失平台 |
+| 搜索只有旧闻 | 不拼凑 | 明说未找到当日信息 |
+| 双源数字冲突 | 并列两说 | 标注口径差或未核实 |
+| 联播官方文本未出/不完整 | 每日汇总跳过；单独查询标 partial | 注明预计发布时间 |
+| 财经休市 | 报最近交易日 | 明示休市与数据日期 |
+| feed 返回 HTML（假 feed） | 弃用该源、换同类源 | 不单独汇报，覆盖缺口时注明 |
 
-"财经早报 / 盘前" → A股五大指数 snapshot first （上证/深证/创业板/
-科创50/上证50, with data timestamp; stale quotes never shown as live),
-then categorized finance news. Market figures via finance search.
+## 模式 1：平台热榜
 
-## Mode 4: 科技 / AI 简报
+单平台 Top 10（用户可改条数），每条名次+话题+热度（如有）+链接。
+排名必须来自平台榜单页或引用它的来源，不用普通新闻拼凑。
+临时跨平台查询：各平台一节，重叠事件标注（每日汇总适用
+「只出现一次」规则，见模式 7）。
 
-"AI 新闻 / 科技日报 / 大模型动态" → five-category template 模型/产品/
-行业/论文/技巧， plus AI-giant watch grouped by company (OpenAI/
-Anthropic/Microsoft/NVIDIA official blogs and news pages first —
-P0 official > P1 mainstream > P2 aggregators). Source-authority
-grading, same-event dedupe keeping the most authoritative source,
-1–5 star heat as a rough guide (not a quota), 1–2 sentence impact
-note per item, 24–48h window, paywall/English-source labels. Multi-
-source search with cross-checks; single aggregator sites (e.g.
-AIHOT) at most one reference source, labelled.
+渠道降级链（2026-12-15 验证状态见注）：
+- 微博：hotSearch 端点（须带 Referer，过滤置顶/广告）→ 聚合快照。
+  裸请求 403 已验证，端点不可达时直接用聚合，不硬闯。
+- 知乎：公开热榜页 → 聚合快照。直抓 403 已验证，实时性靠快照
+  时间字段把关，超 3 小时跳过。
+- 百度：top.baidu.com 榜单页（已验证公开可达、分钟级新鲜）。
+- B站热搜：平台热搜页（已验证可达；页面无时间戳，以内容事件
+  日期判时效）。
+- 抖音：share/billboard 公开榜单页（已验证可达、带更新时间）→
+  聚合快照。热点宝需登录，不用。
+- 小红书：无公开接口，读带 generated_at 的聚合快照（10 分钟级，
+  间歇限流为空榜是常态，空榜即降级跳过），标注聚合源。
+- X：公开趋势镜像全球榜（trends24/tweets24，小时级快照已验证），
+  标注「X 全球趋势（镜像源）」，话题原文+中文简注。官方 API
+  付费化，不接入。
+- 头条：平台热榜页（热度/标签），单次请求，失败即注明跳过。
+- 其他平台（快手/贴吧/V2EX/虎扑等）：用户点名时临时尝试公开页
+  或搜索引用，取不到如实说明，不承诺覆盖。
 
-## Mode 5: 新闻联播要点
+## 模式 2：要闻简报 / 新闻日报
 
-"昨晚新闻联播 / 某日联播要点 / 联播情报" → CCTV official text first:
-tv.cctv.com/lm/xwlb/day/YYYYMMDD.shtml date page (index page is
-JS-walled; full text lands ~20:00–20:30 Beijing). If items <10 or
-full text incomplete, wait or label partial — don't force delivery.
-Brief （快讯） sub-items live in the video page brief block; check
-timeline self-consistency to avoid stale-page contamination; item
-count fluctuation is normal. Output: 核心摘要 → 五类要点 （时政/政策/
-宏观产业/民生/国际） → 影响推演 → 关注信号， facts and inference in
-separate sections, per-item source stars （央视/新华/人民网 highest),
-待证实 labelled, nothing invented. Titles + own one-line summaries,
-no verbatim full-text reprint. Sensitive topics: don't retry-loop.
+四板块国际/国内/科技/财经，每板块至多 5 条，一句话摘要+来源+
+时间+链接；用户要详细日报时加今日 Top 5。国际新闻单独请求时
+只出国际板块、至多 10 条，中文摘要+原文链接。
 
-## Mode 6: 主题聚合
+一手 RSS 池优先（官方、无需登录、自带时间戳），单源失败不阻断：
+- 国际：BBC World、BBC 中文简体、Al Jazeera（已验证分钟级）、
+  中新网国际。
+- 国内：中新网要闻。
+- 科技：36氪、量子位（更新不密，可能整日无新条目）、IT之家
+  （已验证分钟级）、Solidot（低频，夜间空窗）。
+- 财经：中新网财经、CNBC Top News；36氪快讯可作财经线索，
+  不作财经快讯主源（见模式 3）。
+- 财联社/华尔街见闻/证券时报/机器之心/Reuters 无可用官方 RSS，
+  只作搜索引用；新华/央视/人民网/澎湃不声称有 RSS，走公开页
+  与搜索。RSSHub 不依赖。
+- 未直验的 feed（中新网/BBC/CNBC/36氪，2026-12-15 抓取受限或
+  只有旧缓存）：首次使用核对最新条目时间，假 feed 按失败剧本弃用。
 
-"科技聚合 / 军事新闻 / 某主题新闻" → search a named source list
-（国内科技： 36氪/机器之心/量子位/IT之家；国际科技： TechCrunch/
-The Verge/Wired/Ars; 军事： 观察者/澎湃/腾讯军事、Defense News/
-Jane's/Military Times), time-window filter, same event merged with
-multi-angle notes (reposts deduped to earliest source), credibility
-tiers applied, contradictions labelled per source, coverage gaps
-stated. China-related international news may contrast domestic vs
-foreign framing.
+## 模式 3：财经
 
-### 抖音 / 小红书 / X 渠道（2026-12-15 核查）
-- 抖音、小红书官方热榜主要在 App 内，网页端常有登录墙；可用公开
-  热榜聚合站引用的榜单（核实其更新时间为当天近几小时内），标注
-  来源为聚合站引用；过期就跳过注明。不用 Cookie/登录态硬闯，
-  不用付费数据 API。
-- X 官方趋势需登录/API；可用公开趋势镜像站的全球榜（核实快照
-  时间），标注「X 全球趋势（镜像源）」，话题保留原文+中文简注；
-  过期跳过。付费 X 搜索 API 用户已拒绝，不接入。
-- 每日 9:00 汇总的热榜平台为：微博、知乎、B站、百度、抖音、
-  小红书、X，每平台前三。
+- 快讯：「财经快讯/股市热点」→ 按重要性归纳至多 10 条。主源
+  华尔街见闻公开 JSON 接口（无密钥无签名，取 content_short，
+  不转载全文；接口今日状态未实证，失败降级搜索引用）；财联社/
+  证券时报走搜索引用；财联社签名接口不直连。
+- 分析：「财经分析/这条新闻影响」→ 情绪五级（强利好→强利空）
+  带依据，冲击层（大盘/板块/个股）×时限（短/中/长），关键
+  数字与公司提取；重要条目（涉及指数/政策/大额金额）三源核对。
+  只做信息与影响推演，禁区动词（建议买入/抄底/目标价/必涨等）
+  不出现在自己声音里；分析师观点须归因；不存用户持仓。
+- 早报：「财经早报/盘前」→ 隔夜外盘+热点分析（至多 3 条），
+  结构同模式 7 财经块，不放 A股指数（用户 2026-12-15 决定）。
+  用户单独问 A股指数时才报，盘中标注快照时间。
+
+指数取数降级链：腾讯 qt.gtimg.cn（批量、无密钥、自带时间戳、
+GBK）→ 新浪 hq.sinajs.cn（须带 finance.sina.com.cn Referer，
+GBK）→ 东方财富 push2（限流最严、可能延迟 15 分钟、不写死
+令牌）→ 搜索文本并注明未直连校验。
+代码带市场前缀（防裸码混淆，如 000001 裸码是平安银行）：
+上证 sh000001、深证 sz399001、创业板 sz399006、科创50 sh000688、
+上证50 sh000016；美股道指 usDJI、纳指 usIXIC、标普 usINX；
+恒生 hkHSI；A50 夜盘为 CFD 口径须标注（代码以接口实际返回为准，
+首次使用核对）。
+呈现：点位与涨跌幅双给，标注所属交易日与收盘/盘中状态；
+收益率报基点变化；假期/半天市注明。固定尾注：本简报为公开
+信息整理，不构成投资建议；数据来自第三方公开渠道，可能有
+延迟与口径差异。
+
+## 模式 4：科技 / AI 简报
+
+五类模板模型/产品/行业/论文/技巧，每类至多 3 条，类内轻标签
+〔模型〕〔产品〕〔论文〕〔行业〕；AI 巨头按公司分组（OpenAI/
+Anthropic/Google/Microsoft/Meta/NVIDIA 及国内大厂，官方博客
+优先）。信源按共享三级（官方一级＞专业二级＞聚合三级）；
+24–48h 窗口；英文源标注；单聚合站（如 AIHOT）至多一个参考
+并标注；不打无量规的星级分，用独立信源数与时效排序。
+
+## 模式 5：新闻联播要点 / 中央新闻解析
+
+取 CCTV 官方文本：tv.cctv.com/lm/xwlb/day/YYYYMMDD.shtml 日期页
+（播出前当日页 404 属正常；day 页只有标题/时长清单，全文在各
+分条子页，逐条取）。默认前一晚一期；全文约 20:00–21:00 后齐。
+条数异常少或分条缺失判不完整，按失败剧本处置；不用转载稿
+冒充官方文本；敏感话题不重试循环。
+
+单独查询输出：核心摘要 → 五类要点（时政/政策/宏观产业/民生/
+国际）→ 影响推演 → 关注信号，事实与推演分节。
+解析纪律：顺序首先是级别序，偏离常规程式（位置异常前移、
+非常规时点、时长异常）才是信号；信号结论须附基线对照
+（与上次同级会议/同类通稿的措辞 diff），无对照只陈述事实；
+强信号需 ≥2 类独立证据，单一维度至多定「中」；只有表态无
+文件无资金的定级上限「方向性信号」；推演用条件句并给下一个
+验证节点；通稿未给的数字明说未公布。
+
+## 模式 6：主题聚合
+
+命名源清单优先：国内科技 36氪/机器之心/量子位/IT之家；国际
+科技 TechCrunch/The Verge/Wired/Ars；军事 观察者/澎湃/腾讯
+军事、Defense News/Military Times（Jane's 付费墙，只用公开
+标题）。任意主题选源原则：一级官方＞二级专业＞三级聚合，
+先声明所用源清单。近 24h（用户可改），至多 10 条；同事件
+合并并注多角度，矛盾并列归因；覆盖缺口明写（查了哪些源、
+哪类信息缺失）；涉华国际新闻可对照中外 framing，定性词归因。
+
+## 模式 7：每日新闻汇总（用户确认版式）
+
+顺序固定：中央新闻解读 → 全球要闻简报 → 财经早报 → 平台热搜。
+每板块最热三条、全篇去重（同一事件只出现一次，优先靠前板块，
+其余顺延补足，顺延限原榜前十内；进展挂原条目不占名额）。
+面板呈现（HTML widget）+ 纯文本版，规格见文末设计规范。
+
+📰 每日新闻 · M月D日 周X
+今日三句：头条一；头条二；头条三
+12 条 · 约 1 分钟扫完 · 已去重（合并 M 条）
+
+🏛️ 中央新闻解读（昨晚新闻联播，至多 3 条，判断句标题+
+信号句；无强信号不凑数并标注；官方文本未出注明跳过）
+
+🌍 全球要闻简报（国际/国内/科技/财经，每板块至多 3 条，
+标题+≤40字摘要，来源·时间行尾）
+
+📈 财经早报（无 A股指数；隔夜外盘五列网格卡道指/纳指/标普/
+A50(CFD)/恒生，涨跌三重编码红涨绿跌；热点分析至多 3 条，
+五步传导链；固定免责尾注）
+
+🔥 平台热搜（七平台各一行：微博/知乎/B站热搜/百度/抖音/
+小红书/X；抖音小红书标聚合源，X 标全球镜像源+中文简注；
+递补标原名次）
+
+轻尾一行：今日数字/引言。
+调度由外部定时任务触发，本技能只定义一次执行的内容与版式；
+新节奏/新渠道需用户单独确认。
+
+## 输出前检查
+
+1. 口径行齐全（抓取时间/窗口/入选与合并条数真实）？
+2. 每条有来源与链接（紧凑版式按其例外要素）？
+3. 时效在各模式窗口内，旧榜/旧闻未混入？
+4. 数字双源或已按单源规则标注，基数与口径齐全？
+5. 无重复事件，进展已挂原条目，条数未凑数？
+6. 缺失平台/板块已明示，失败未冒充成功？
+7. 财经无禁区动词、免责尾注在位、数据日期对齐？
+8. 政策信号有基线对照，推演带条件与验证节点？
+任一项不过，先修正再输出。
+
+## 设计规范（2026-12-15 全球调研全盘优化）
+
+> 五路全球调研汇总：新闻简报产品（Morning Brew/Axios/Espresso/1440/财新/晚点）、
+> UI 规范（Material 3/Apple HIG/Tufte/FT/Datawrapper）、财经热点方法论、
+> 中央政策解读方法论、热搜聚合（Google Trends/X/Reddit/今日热榜）。
+> 用户已定版式不变：
+> 中央解读→全球要闻→财经早报（隔夜外盘网格+热点分析，无A股指数）→七平台热搜。
+
+## 一、信息架构优化（并入模式 7）
+
+1. **条数契约+完成感**：页眉写「12 条 · 约 1 分钟扫完」；固定条数/顺序，
+   读完有终点（Espresso finishability、WaPo《The 7》数字命名）。
+2. **页眉下「今日三句」预告行**：三条头条分号串联作目录（财新「推荐：」行）。
+3. **密度分层四档**（12 条等权装不进一屏，测算每条预算约 35–40 字）：
+   中央=判断句标题+信号句；全球=标题+一句摘要≤40字；
+   财经=数据网格+热点分析；热搜=仅词条+名次/标签。
+   首屏标题层全览，展开层给 2–3 句语境+原文链接（Axios Go deeper）。
+4. **无强信号日不凑数**：中央解读可少于 3 条并标注「今日无强信号」。
+5. **轻尾收束**：末尾一行今日数字/引言，给完成感（Espresso zinger）。
+6. 顺序逻辑保留：权威信号→世界→钱→民意温度，信任递减、噪度递增；
+   热搜压尾符合轻尾规律。财经时效靠页眉口径行+隔夜网格数据时间弥补，
+   不再置顶 A股迷你条（用户已去除 A股指数）。
+
+## 二、编辑规范优化（并入共享规则·呈现）
+
+- 标题 14–20 字，实体+动作+结果；中央解读用判断句标题（晚点式），
+  全球/财经用事实句；热搜词照录。
+- 每条 Core 4 微结构：标题→一句事实（≤40字，答案先行）→
+  「信号：/影响：」一句≤30字→展开链接；标签加粗作路标（Axios）。
+- 段内只加粗一处（关键数字或结论分句）；来源·时间行尾灰字。
+- 摘要首屏≤40字（原≤80字收紧），展开层补足语境。
+
+## 三、中央新闻解读框架（替换/扩充模式 5 解析纪律）
+
+- 读变化量不读单篇：官方文本程式化使 diff 有信息量。
+- 三级文本链：定调（中央经济工作会议/政治局）→量化（政府工作报告）
+  →落实（部委文件），层级误读是头号错误。
+- 基线五选一（同类会议上次/去年同期/同主题最近表述/联播编排近7–30天/
+  政策日历预期）；无基线不下信号结论。
+- 措辞 diff 八类扫描：新增/删除/升格降格/排序/并列拆分/主体/限定词/
+  具体化程度；只报告命中的。
+- 信号四级（强/中/弱/常规）附判定条件；降级规则：无对照句/只有词频/
+  删除无印证 → 最高「弱」；常规编排明写「未见措辞变化」，禁止硬凑。
+- 选条：必选头条+diff最明显一条+民生经济数字锚一条；国际条目仅位置
+  异常前移或措辞变化时入选。
+- 每条最小证据包：事实句（序号/时长）+原文引句+基线对照句+diff类型+
+  信号判断（指向/优先级上升，不用必将/大利好）+置信度+待验证点。
+- 联播是编排信号非原文源头：回溯新华社通稿，联播只给位置/时长/并置增量。
+- 权威梯度：受权发布/通稿/人民日报社论>联播编排/央视快评>部委解读>
+  券商智库>自媒体；子报刊社评不与通稿等量。
+
+## 四、财经热点分析框架（扩充模式 3 分析与模式 7 财经块）
+
+- 选 3 条五维打分（传导性/预期差/覆盖面/可验证性/时效性，各0–2）；
+  组合互补：宏观变量+产业变量+风险/结构变量；同向写叠加、冲突写对冲。
+- 五步传导链：事实→驱动变量（利率/汇率/商品/订单/政策约束/风险溢价）
+  →一阶影响→二阶影响→反向因素；禁止新闻直跳「利好某板块」。
+- 影响强度三档（强/中/弱情绪映射）；海外个股映射默认最高「中」。
+- 每条补：影响周期、是否已部分定价、反证条件（卖方晨报借鉴）。
+- 跨资产确认优先于单项涨跌（Bloomberg Surveillance）：股/VIX/信用、
+  美债/美元、A50 vs 美股相对强弱、商品驱动区分。
+- A50 夜盘定位：境外资金大盘权重预期，成分偏权重、美元计价、流动性低，
+  不写成「A股将高开 x%」；恒生为上一交易日收盘，标注日期不混窗口。
+- 情绪指标只描述状态不生成指令；极端≠反转。
+- 禁区与替换表：利好→相对有利、主力抢筹→成交放大、情绪见底→处于低位；
+  固定免责尾注保留；免责不替代合规（公开发布需合规审查）。
+
+## 五、热搜呈现与排序（扩充模式 1 与模式 7 热搜块）
+
+- 不跨平台比原始热度（量纲/窗口/算法不同；Google 官方明示归一化指数
+  仅同查询可比）；配额制本身即归一化。
+- 平台顺序固定不按当日热度重排；每平台标注采集时间；失败/陈旧明示。
+- 置顶/广告/荐不计名次；去重递补标注原名次；被合并条以徽标挂保留条
+  （「微博#1·抖音#2」），跨平台重合本身是最强热度证据。
+- 去重分层：字面→实体（主体+动作+数字）→语义（同事件不同角度不合并，
+  互加同题引用）；存疑保留两条标「疑似同题」，去重错误比重复更伤可信。
+- 如需综合序：名次积分 3/2/1 累加（透明版）或 RRF k=2–5；禁止原始热度
+  相加与无口径「综合热度 87.3」伪精确。
+- 热度分桶呈现、标签（新/热/沸/爆）作速度信号；X 标注口径（全球/地区）
+  +中文简注；标题类型异质性保留原题。
+
+## 六、面板终版视觉规格（并入模式 7 呈现规范）
+
+画布 390×844，页边距 16px，4pt 间距网格（4/8/12/16/24）。
+- 字号层级（≤6档）：刊名 20/28·600；板块标题 16/22·600（左侧3×14强调竖条）；
+  条目标题 14–15/20–22；摘要 14/22；指数数值 18–20/24·600 tabular-nums；
+  涨跌幅 13/18·600；标签/元信息 12/16（中文不低于12px）。
+- 指数网格：5列小卡（隔夜外盘一行五卡）或 3列×2行；列距8、卡内边距10–12、
+  卡高76–84、圆角12；区块大卡圆角16；分隔1px边框不用重阴影。
+- 涨跌三重编码：颜色+▲▼+正负号（WCAG 1.4.1，红绿为色盲最差组合）；
+  红涨绿跌全屏统一（含美股），标题行明示图例；token 用 --up/--down。
+  浅色 up #B42318 / down #067647；深色 up #FF7A6B / down #32D583
+  （对比度均≥5.4:1 实测）；强调色避开红绿用蓝 #175CD3/#84ADFF。
+- 层级靠字号+字重+灰度；全屏只有涨跌色+一个强调色（Tufte data-ink）。
+- 热搜行高40（可点44）；排名列固定24px、热度右对齐固定列；
+  仅第1名徽标强调色，其余中性；不用红色徽标表热度（与涨混淆）。
+- 数字 tabular-nums、同列等小数位、永不居中对齐数字；截断优先于缩字号。
+- 深色非反色：底 #121417、字 #E6E8EB、涨跌提亮降饱和、无阴影靠色阶。
+- 验收：360px不换行、双模式对比度≥4.5:1、灰度可辨涨跌、色盲模拟、
+  200%字号不重叠、可点≥44px。
+# daily-hot-news GitHub 调研整改补丁（2026-12-15，只借鉴设计不复制代码/文本）
+
+## P0 整改段落（可直接并入）
+
+### 热榜取数纪律
+- 先识别置顶/广告/推荐位（不计名次、不占三条名额），再按自然名次取前三；无法区分时声明。截断指有效条目数。
+- 榜单身份写死：B站热搜词≠综合热门、抖音热点榜≠上升热点、知乎热榜≠知乎日报、小红书搜索热榜≠创作灵感热点；输出标注实际采到的榜名，替代榜明示口径差异。
+- 时效以榜单数据时间（updateTime/页面标注）计龄并披露年龄；无数据时间不得称实时。聚合缓存30–60分钟须计入年龄。
+- 部分交付：逐平台记录成功/失败原因/未尝试；验证码/登录墙/限流立即停该平台不重试不绕过；严禁用旧榜填补。
+- 小红书、X 预设「尽力而为」源（六大聚合仓库仅二覆盖小红书、无一稳定覆盖X），采不到给固定降级说明。
+
+### 编辑与去重
+- 事件级三分类：同一事件/后续进展/不同事件；进展不占名额并入原条目标「新进展」；主条目保留最高信源等级，余记「另有N源报道」。
+- 信源三级绑定入选门槛（一级可单源、二级需热度或双源、三级须双源交叉）；评分先盲评事件本身再套门槛；营销稿/通稿设降权上限。
+- 硬性多样性上限：同信源全篇≤2条、同事件簇1名额、同主体同板块≤1条；不足宁可少于三条注明。
+- 时效两遍核验：URL内嵌日期快筛→页面发布时间/榜单时间核实；空板块显式声明无新增，不硬凑。
+- 摘要溯源自检：实体/数字/时间须能在信源片段找到；标题不新增原文外主体；无直达链接不入选。
+- 失败降级矩阵+审计计数（候选→去重→淘汰原因→入选，内部可复盘）。
+
+### 财经
+- A50 写死新浪 hf_CHA50CFD（CFD连续合约），09:00为盘初快照非夜盘收盘，标注时刻；腾讯fuCN不可靠不用。
+- 指数代码对照+禁用表：纳指usIXIC（非usNDX纳指100）、标普usINX（非usSPX/usSPY）；取数后核对返回名称字段，名实不符弃条。
+- 腾讯批量逐条校验时间戳（有混入前日旧快照实测）；涨跌幅现价/昨收自算互校。
+- 华尔街见闻端点具体化：快讯lives/global-channel、文章information-flow取content_short；域名失效直接降级不猜。
+- 快讯链：华见lives→东财np-listapi(102重要，独立集群)→搜索引用；财联社签名接口维持禁用（逆向签名）。
+- 东财分集群：push2失败不重试不换镜像；行情降push2delay标注港股延迟；请求串行间隔≥1s；不抄录任何仓库的ut/appkey。
+- 五格逐格标注所属交易日；恒生防0值；休市逐格明示。
+- 禁区扩表：支撑/压力位、目标区间、高开幅度预测、仓位/止损、建议关注板块、情景概率。
+
+### 中央解读
+- 完整性对账：节目单条目数/全文数/仅标题数/快讯子条目数逐项核；不齐标partial，禁止用缺失推断政策降温。
+- 快讯单独核查三态（命中正文/brief未上线/无区块）；官方仅标题条目不误判抓取失败。
+- 文本层级标注（定调/量化/落实/联播编排）；重要会议回溯新华社受权通稿；只做同层级同类diff。
+- diff五类固定表（新增/消失/升降格/排序/限定词）附能/不能得出的结论；词频只作线索不推力度。
+
+### 技能包装工程（Agent Skills规范）
+- 正文瘦身至150–180行（模式判定+共享规则+输出检查+指针），细节拆 references/（mode-hotlist/briefing/finance/central/daily-panel/topic + sources.md带verified_at），面板模板入assets/，指针写明触发条件。
+- DESIGN.md并入references后删除，裁决口径冲突（摘要≤40字、标题14–20字唯一值）。
+- 建evals/：7模式用例+边界诱饵（旧榜充数、个股买卖）+触发集20条（含近失样本）。
+- frontmatter补metadata.version/compatibility；建CHANGELOG；删.bak；description补齐触发词并与skill.yaml单一事实源同步。
+- name下划线偏离kebab-case规范：记录已知偏离，移植时改daily-hot-news（改名需用户确认，涉及定时任务引用）。
+
+## P1
+- 统一条目结构（平台/榜名/名次/标题/链接/热度原文/标签/广告标记/数据时间/信源等级/状态）；热度禁止跨平台加总横比；跨平台同事件并列陈述不推因果。
+- 去重固定顺序：标题规范化精确→实体+事件词→语义判定；排除词全局生效；英文缩写词边界。
+- 聚合站转述一律三级信源；同上游多聚合只算一个信源（双源独立性）。
+- 模式权重表（财经重数字时效/科技重新信息证据/热搜重跨平台覆盖）；热度=独立信源数+排名变化+时效衰减。
+- 信源注册表（等级/可达性/核验日期/替代源/失效模式）；端点标最后验证日期，连续两次失败标失效换备胎。
+- 热点分析加验证点/失效条件与选条优先级序；预期差查宏观日历。
+- 基线优先级与编排量化指标（序号/成块/时长或字数代理占比，排除常规解释）；五类要点空类可省略。
+
+## P2
+- 当日榜单前十文本日志供次日新进/连续在榜比对；源健康度记录；今日关注催化日历（版式变更须用户确认）；跨日主题去重；版次增量语义；采集预算够用即停；worked example脱敏样例。
+
+## 明确不采用
+部署聚合服务/常驻基础设施、中央feed依赖、付费API流水线、财联社签名直连、AKShare依赖、复制GPL/无许可证仓库文本、信源数量崇拜、跨平台热度加总、词云推力度、第三方镜像作官方文本。
